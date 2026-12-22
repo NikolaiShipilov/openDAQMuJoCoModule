@@ -1,0 +1,86 @@
+<!--
+  Rotor test rig: a digital twin for vibration / condition-monitoring demos.
+
+  A housing (bearing pedestal) sits on a stiff elastic mount (two radial slide joints
+  with spring + damper, natural frequency ~40 Hz). A rotor turns on a hinge joint
+  inside the housing, driven by a velocity actuator. A small offset mass on the rotor
+  creates an unbalance force m*e*w^2 that rotates at the shaft speed, so the housing
+  vibrates with a 1x (once-per-revolution) component that tracks the rotor speed and
+  grows with the unbalance mass. Sweeping the speed past ~2400 rpm crosses the mount
+  resonance.
+
+  Sensors (each component becomes one openDAQ signal):
+    accel          3-axis accelerometer on top of the bearing block  [m/s^2]
+    bearing_force  3D force transmitted from the mount into the housing [N]
+                   (non-rotating frame; includes the static weight on z)
+    tacho          rotor angular velocity                            [rad/s]
+
+  Parameters the openDAQ device changes at runtime:
+    actuator "motor"     ctrl = target speed in rad/s   (RotorSpeed property, rpm)
+    body "imbalance"     body_mass                      (ImbalanceMass property, g)
+    option timestep      1 / SampleRate
+-->
+<mujoco model="rotor">
+  <compiler angle="radian" autolimits="true"/>
+
+  <option timestep="0.001" integrator="implicitfast" gravity="0 0 -9.81">
+    <flag contact="disable"/>
+  </option>
+
+  <visual>
+    <global azimuth="135" elevation="-20"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.6 0.6 0.6"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512"
+             rgb1="0.22 0.24 0.27" rgb2="0.28 0.30 0.33"/>
+    <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
+    <material name="steel" rgba="0.62 0.64 0.68 1" specular="0.6" shininess="0.6"/>
+    <material name="cast" rgba="0.20 0.35 0.55 1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0.4 -0.6 1.2" dir="-0.3 0.5 -1" diffuse="0.6 0.6 0.6"/>
+    <geom name="floor" type="plane" size="1 1 0.05" pos="0 0 -0.25" material="grid"/>
+    <geom name="foundation" type="box" pos="0 0 -0.175" size="0.16 0.12 0.075" rgba="0.35 0.35 0.38 1"/>
+
+    <body name="housing">
+      <!-- Elastic mount: k = 190 kN/m, c = 75 Ns/m (zeta ~ 0.05, f_n ~ 40 Hz) -->
+      <joint name="mount_y" type="slide" axis="0 1 0" stiffness="190000" damping="75"/>
+      <joint name="mount_z" type="slide" axis="0 0 1" stiffness="190000" damping="75"/>
+      <inertial pos="0 0 -0.06" mass="2.0" diaginertia="0.01 0.01 0.01"/>
+      <geom name="base_plate" type="box" pos="0 0 -0.09" size="0.14 0.10 0.01" material="cast"/>
+      <geom name="block_front" type="box" pos="0.085 0 -0.035" size="0.015 0.035 0.045" material="cast"/>
+      <geom name="block_rear" type="box" pos="-0.085 0 -0.035" size="0.015 0.035 0.045" material="cast"/>
+
+      <site name="bearing" pos="0 0 0" size="0.005"/>
+      <site name="accel_site" pos="0.085 0 0.015" size="0.008" rgba="1 0.6 0 1"/>
+
+      <body name="rotor">
+        <joint name="spin" type="hinge" axis="1 0 0" damping="0.0005"/>
+        <inertial pos="0 0 0" mass="1.0" diaginertia="0.0032 0.0016 0.0016"/>
+        <geom name="shaft" type="cylinder" fromto="-0.1 0 0 0.1 0 0" size="0.01" material="steel"/>
+        <geom name="disk" type="cylinder" fromto="-0.015 0 0 0.015 0 0" size="0.08" material="steel"/>
+        <geom name="marker" type="box" pos="0 0 0.072" size="0.0155 0.004 0.008" rgba="1 1 1 1"/>
+
+        <!-- Unbalance: point mass at radius e = 5 cm on the disk face -->
+        <body name="imbalance" pos="0.019 0.05 0">
+          <inertial pos="0 0 0" mass="0.005" diaginertia="1e-8 1e-8 1e-8"/>
+          <geom name="imbalance_geom" type="sphere" size="0.006" rgba="0.9 0.1 0.1 1"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- ctrl is the target shaft speed in rad/s (0 .. ~10000 rpm) -->
+    <velocity name="motor" joint="spin" kv="0.05" ctrlrange="0 1100"/>
+  </actuator>
+
+  <sensor>
+    <accelerometer name="accel" site="accel_site"/>
+    <force name="bearing_force" site="bearing"/>
+    <jointvel name="tacho" joint="spin"/>
+  </sensor>
+</mujoco>
