@@ -83,6 +83,10 @@ function(mujoco_device_target_defaults target)
         # /bigobj: openDAQ headers produce very large objects; C4250: "inherits via dominance",
         # raised all over openDAQ's implementation classes (openDAQ disables it too)
         target_compile_options(${target} PRIVATE /utf-8 /bigobj /wd4250)
+        # A plain MSVC Release link uses /OPT:REF, which drops code the openDAQ headers rely on:
+        # addDevice then fails with a bare "Invalid parameter" from the device's property object
+        # constructor. openDAQ links its own binaries with /DEBUG, which implies /OPT:NOREF,NOICF.
+        target_link_options(${target} PRIVATE /OPT:NOREF /OPT:NOICF)
     endif()
     if (WIN32)
         target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
