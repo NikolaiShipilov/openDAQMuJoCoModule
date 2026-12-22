@@ -1,5 +1,6 @@
 #pragma once
 #include <mujoco_device_module/common.h>
+#include <mujoco_device_module/model_properties.h>
 #include <opendaq/device_impl.h>
 #include <opendaq/logger_component_ptr.h>
 #include <opendaq/signal_config_ptr.h>
@@ -23,6 +24,8 @@ class MuJoCoViewer;
  *
  * Every scalar component of every MJCF <sensor> becomes a Float64 value signal; all
  * of them share one Int64 linear-rule "Time" domain signal ticking at 1/SampleRate.
+ * Model-specific properties (actuator inputs, masses, stiffnesses, triggers) are
+ * declared by the model itself, see model_properties.h.
  * A simulation thread steps the model at timestep = 1/SampleRate, paced to the wall
  * clock, and sends packets of BlockSize samples.
  *
@@ -62,14 +65,20 @@ private:
         SignalConfigPtr signal;
         DataDescriptorPtr descriptor;
         int sensorDataAddress;
+        double noiseSigma;  // MJCF sensor noise=, scaled by NoiseScale
     };
 
     void initProperties(const PropertyObjectPtr& config);
-    void loadModel(const std::string& path);
+    void loadModel(const std::string& path, Int sampleRate);  // sampleRate 0: from the model's timestep
     void createSignals();
     void removeSensorSignals();
+    void addModelProperties();
+    void removeModelProperties();
     void configureTimeSignal(Int sampleRate);
-    void applyParametersLocked();  // simMutex must be held
+    void applyModelPropertiesLocked();  // simMutex must be held
+    // Property callbacks capture (index, generation), never strings: openDAQ's delegate stores
+    // closures in place and moves them by copying bytes, which breaks a captured std::string.
+    ModelProperty* modelPropertyLocked(size_t index, uint64_t generation);
 
     void startSimulation();
     void stopSimulation();
@@ -90,15 +99,16 @@ private:
     std::condition_variable simCv;
     std::unique_ptr<mjModel, ModelDeleter> model;
     std::unique_ptr<mjData, DataDeleter> data;
-    int rotorActuatorId = -1;
-    int imbalanceBodyId = -1;
+    std::vector<ModelProperty> modelProperties;
+    uint64_t modelGeneration = 0;  // bumped on every model load; stale callbacks are ignored
 
     // Requested parameters, written by property callbacks under simMutex
     Int requestedSampleRate = 1000;
-    double rotorSpeedRpm = 0.0;
-    double imbalanceMassGrams = 0.0;
-    double noiseLevel = 0.0;
+    double noiseScale = 1.0;
     bool stopSim = false;
+
+    // Names of the openDAQ properties created from modelProperties (removed on model reload)
+    std::vector<std::string> modelPropertyNames;
 
     std::thread simThread;
 

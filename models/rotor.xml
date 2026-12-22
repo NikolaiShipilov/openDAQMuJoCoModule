@@ -15,10 +15,10 @@
                    (non-rotating frame; includes the static weight on z)
     tacho          rotor angular velocity                            [rad/s]
 
-  Parameters the openDAQ device changes at runtime:
-    actuator "motor"     ctrl = target speed in rad/s   (RotorSpeed property, rpm)
-    body "imbalance"     body_mass                      (ImbalanceMass property, g)
-    option timestep      1 / SampleRate
+  openDAQ properties are declared in <custom> at the end of the file:
+    RotorSpeed [rpm]     -> ctrl of actuator "motor" (target speed in rad/s)
+    ImbalanceMass [g]    -> body_mass of body "imbalance"
+  The default SampleRate (1 kHz) comes from the timestep below.
 -->
 <mujoco model="rotor">
   <compiler angle="radian" autolimits="true"/>
@@ -79,8 +79,15 @@
   </actuator>
 
   <sensor>
-    <accelerometer name="accel" site="accel_site"/>
-    <force name="bearing_force" site="bearing"/>
-    <jointvel name="tacho" joint="spin"/>
+    <accelerometer name="accel" site="accel_site" noise="0.02"/>
+    <force name="bearing_force" site="bearing" noise="0.02"/>
+    <jointvel name="tacho" joint="spin" noise="0.02"/>
   </sensor>
+
+  <custom>
+    <text name="daq:property:RotorSpeed"
+          data="target=ctrl:motor; unit=rpm; scale=0.10471975511965977; default=1500; min=0; max=10000; description=Target speed of the rotor drive"/>
+    <text name="daq:property:ImbalanceMass"
+          data="target=body_mass:imbalance; unit=g; scale=0.001; default=5; min=0; max=100; description=Mass of the unbalance on the rotor (at 5 cm radius)"/>
+  </custom>
 </mujoco>

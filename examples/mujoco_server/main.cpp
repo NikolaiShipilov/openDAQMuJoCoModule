@@ -1,7 +1,10 @@
 // Example server: loads the MuJoCo device module, adds the rotor digital twin and
 // exposes it over openDAQ native streaming (daq.nd://) and OPC UA (daq.opcua://).
 //
-//   mujoco_server [--model <name|path>] [--rate <Hz>] [--speed <rpm>] [--imbalance <g>] [--viewer]
+//   mujoco_server [--model <name|path>] [--rate <Hz>] [--set <Property>=<value>]... [--viewer]
+//
+//   e.g. mujoco_server --model beam --set StrikeInterval=2 --set TipContactTime=3
+//        mujoco_server --model rotor --set RotorSpeed=2400
 //
 // Runs until Ctrl-C.
 
@@ -14,6 +17,8 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 using namespace daq;
 
@@ -22,9 +27,8 @@ static std::atomic<bool> stopRequested{false};
 int main(int argc, char* argv[])
 {
     std::string model = "rotor";
-    Int rate = 1000;
-    double speed = 1500.0;
-    double imbalance = 5.0;
+    Int rate = 0;  // 0: the model's own timestep
+    std::vector<std::pair<std::string, std::string>> settings;
     bool viewer = false;
 
     for (int i = 1; i < argc; ++i)
@@ -35,16 +39,17 @@ int main(int argc, char* argv[])
             model = argv[++i];
         else if (arg == "--rate" && hasValue)
             rate = std::stoll(argv[++i]);
-        else if (arg == "--speed" && hasValue)
-            speed = std::stod(argv[++i]);
-        else if (arg == "--imbalance" && hasValue)
-            imbalance = std::stod(argv[++i]);
+        else if (arg == "--set" && hasValue && std::string(argv[i + 1]).find('=') != std::string::npos)
+        {
+            const std::string kv = argv[++i];
+            settings.emplace_back(kv.substr(0, kv.find('=')), kv.substr(kv.find('=') + 1));
+        }
         else if (arg == "--viewer")
             viewer = true;
         else
         {
             std::cout << "usage: " << argv[0]
-                      << " [--model <name|path>] [--rate <Hz>] [--speed <rpm>] [--imbalance <g>] [--viewer]\n";
+                      << " [--model <name|path>] [--rate <Hz>] [--set <Property>=<value>]... [--viewer]\n";
             return arg == "--help" || arg == "-h" ? 0 : 1;
         }
     }
@@ -57,9 +62,21 @@ int main(int argc, char* argv[])
                                      .build();
 
     const auto device = instance.addDevice("daqmujoco://" + model);
-    device.setPropertyValue("SampleRate", rate);
-    device.setPropertyValue("RotorSpeed", speed);
-    device.setPropertyValue("ImbalanceMass", imbalance);
+    if (rate > 0)
+        device.setPropertyValue("SampleRate", rate);
+    for (const auto& [name, value] : settings)
+    {
+        // Typed by the property: numbers for Int/Float, true/false for Bool
+        const auto type = device.getProperty(name).getValueType();
+        if (type == ctBool)
+            device.setPropertyValue(name, value == "1" || value == "true" || value == "True");
+        else if (type == ctInt)
+            device.setPropertyValue(name, std::stoll(value));
+        else if (type == ctFloat)
+            device.setPropertyValue(name, std::stod(value));
+        else
+            device.setPropertyValue(name, value);
+    }
     device.setPropertyValue("ViewerEnabled", viewer);
 
     std::cout << "Device: " << device.getName() << " (" << device.getInfo().getConnectionString() << ")\n";

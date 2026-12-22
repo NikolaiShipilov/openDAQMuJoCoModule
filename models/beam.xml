@@ -1,0 +1,158 @@
+<!--
+  Impact-hammer modal test of a cantilever beam: a digital twin for FRF / modal analysis demos.
+
+  Beam: steel bar 1.0 m x 40 mm x 8 mm, clamped at x = 0, bending in the vertical plane.
+  Lumped model: 10 rigid segments of 0.1 m joined by hinges with rotational stiffness
+  k = EI / l (E = 210 GPa, I = b h^3 / 12) and light damping. The continuous beam has its
+  first bending modes at 6.7, 42, 117 and 230 Hz; the lumped model gives 6.0, 38, 108 and
+  219 Hz (plus ~374 and ~590 Hz).
+
+  Impact hammer: a hammer head on a carriage above the beam. StrikeLocation moves the
+  carriage along the beam (position servo); Strike gives the head a short downward force
+  pulse, it flies down, hits the beam through a real contact and is pulled back up by a
+  weak servo. The touch sensor at the tip measures the impact force. The tip's contact
+  time constant (TipContactTime) sets how long the pulse lasts: a hard (short) tip excites
+  all modes, a soft (long) tip only the low ones. Damage reduces the stiffness of the hinge
+  at x = 0.2 m, which lowers the natural frequencies.
+
+  Sensors (openDAQ signals):
+    acc1_z .. acc5_z   vertical acceleration at x = 0.2, 0.4, 0.6, 0.8, 1.0 m   [m/s^2]
+    hammer_force       impact force at the hammer tip                         [N]
+
+  openDAQ properties are declared in <custom> below (see README: "Model-declared properties").
+-->
+<mujoco model="beam">
+  <compiler angle="radian" autolimits="true"/>
+
+  <!-- 5 kHz: the stiff hinge chain and the ~1 ms impact pulse need a short step.
+       viscosity: velocity-proportional drag on all bodies, i.e. mass-proportional (Rayleigh)
+       damping. It damps the low modes most (~1.4 % on mode 1) without shifting frequencies. -->
+  <option timestep="0.0002" integrator="implicitfast" gravity="0 0 -9.81" viscosity="0.5"/>
+
+  <visual>
+    <global azimuth="210" elevation="-22"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.6 0.6 0.6"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512"
+             rgb1="0.22 0.24 0.27" rgb2="0.28 0.30 0.33"/>
+    <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
+    <material name="steel" rgba="0.70 0.72 0.76 1" specular="0.7" shininess="0.7"/>
+    <material name="stand" rgba="0.20 0.35 0.55 1"/>
+    <material name="sensor" rgba="1 0.6 0 1"/>
+    <material name="hammer" rgba="0.75 0.15 0.12 1"/>
+  </asset>
+
+  <default>
+    <!-- Only the hammer tip and the beam can touch: tip contype=2, beam conaffinity=2 -->
+    <geom contype="0" conaffinity="0"/>
+    <default class="segment">
+      <joint type="hinge" axis="0 1 0" stiffness="3584" damping="0.4"/>
+      <geom type="box" pos="0.05 0 0" size="0.05 0.02 0.004" density="7850" material="steel"/>
+      <!-- Hidden, massless contact surface. Capsules overlap at the hinges, so the hammer
+           cannot catch in the notch that opens between two boxes when the beam bends. -->
+      <default class="contact">
+        <geom type="capsule" pos="0.05 0 0" zaxis="1 0 0" size="0.004 0.052" density="0" conaffinity="2" group="3"/>
+      </default>
+    </default>
+    <default class="accel">
+      <site type="box" pos="0.095 0 0.0075" size="0.006 0.006 0.0035" material="sensor"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0.5 -0.8 1.6" dir="0 0.5 -1" diffuse="0.6 0.6 0.6"/>
+    <geom name="floor" type="plane" size="1.5 1.5 0.05" material="grid"/>
+
+    <!-- Clamp stand -->
+    <geom name="stand" type="box" pos="-0.06 0 0.25" size="0.05 0.08 0.25" material="stand"/>
+    <geom name="clamp_top" type="box" pos="-0.03 0 0.515" size="0.04 0.035 0.011" material="stand"/>
+
+    <!-- Cantilever beam: chain of 10 segments, j0 is the clamp -->
+    <body name="seg1" pos="0 0 0.5" childclass="segment" gravcomp="1">
+      <joint name="j0"/><geom/><geom class="contact"/>
+      <body name="seg2" pos="0.1 0 0" gravcomp="1">
+        <joint name="j1"/><geom/><geom class="contact"/>
+        <site name="acc1_site" class="accel"/>
+        <body name="seg3" pos="0.1 0 0" gravcomp="1">
+          <joint name="j2"/><geom/><geom class="contact"/>
+          <body name="seg4" pos="0.1 0 0" gravcomp="1">
+            <joint name="j3"/><geom/><geom class="contact"/>
+            <site name="acc2_site" class="accel"/>
+            <body name="seg5" pos="0.1 0 0" gravcomp="1">
+              <joint name="j4"/><geom/><geom class="contact"/>
+              <body name="seg6" pos="0.1 0 0" gravcomp="1">
+                <joint name="j5"/><geom/><geom class="contact"/>
+                <site name="acc3_site" class="accel"/>
+                <body name="seg7" pos="0.1 0 0" gravcomp="1">
+                  <joint name="j6"/><geom/><geom class="contact"/>
+                  <body name="seg8" pos="0.1 0 0" gravcomp="1">
+                    <joint name="j7"/><geom/><geom class="contact"/>
+                    <site name="acc4_site" class="accel"/>
+                    <body name="seg9" pos="0.1 0 0" gravcomp="1">
+                      <joint name="j8"/><geom/><geom class="contact"/>
+                      <body name="seg10" pos="0.1 0 0" gravcomp="1">
+                        <joint name="j9"/><geom/><geom class="contact"/>
+                        <site name="acc5_site" class="accel"/>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+
+    <!-- Impact hammer: carriage slides along x, head slides along z -->
+    <body name="hammer_carriage" pos="0 0 0.5" gravcomp="1">
+      <joint name="hammer_x" type="slide" axis="1 0 0" range="0.1 1.05" damping="35"/>
+      <inertial pos="0 0 0.1" mass="0.5" diaginertia="0.001 0.001 0.001"/>
+      <geom name="rail" type="capsule" fromto="0 -0.09 0.13 0 -0.02 0.13" size="0.006" rgba="0.3 0.3 0.3 1"/>
+      <body name="hammer_head" pos="0 0 0.0465" gravcomp="1">
+        <joint name="hammer_z" type="slide" axis="0 0 1" range="-0.08 0.03" damping="0.8"/>
+        <inertial pos="0 0 0.02" mass="0.05" diaginertia="0.00002 0.00002 0.00002"/>
+        <geom name="hammer_tip" type="sphere" size="0.008" contype="2" priority="1" solref="0.0005 0.3" rgba="0.15 0.15 0.15 1"/>
+        <geom name="hammer_body" type="cylinder" fromto="0 0 0.006 0 0 0.05" size="0.014" material="hammer"/>
+        <geom name="hammer_handle" type="capsule" fromto="0 0 0.03 0 -0.09 0.1" size="0.006" rgba="0.3 0.3 0.3 1"/>
+        <site name="tip_site" type="sphere" size="0.011" rgba="0 0 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="hammer_position" joint="hammer_x" kp="400" ctrlrange="0.15 1.0"/>
+    <position name="hammer_lift" joint="hammer_z" kp="60" ctrlrange="-0.05 0.02"/>
+    <motor name="hammer_drive" joint="hammer_z" ctrlrange="-500 0"/>
+  </actuator>
+
+  <sensor>
+    <accelerometer name="acc1" site="acc1_site" noise="0.005"/>
+    <accelerometer name="acc2" site="acc2_site" noise="0.005"/>
+    <accelerometer name="acc3" site="acc3_site" noise="0.005"/>
+    <accelerometer name="acc4" site="acc4_site" noise="0.005"/>
+    <accelerometer name="acc5" site="acc5_site" noise="0.005"/>
+    <touch name="hammer_force" site="tip_site" noise="0.05"/>
+  </sensor>
+
+  <custom>
+    <!-- openDAQ device properties: name after "daq:property:", "key=value; ..." in data -->
+    <text name="daq:property:Strike"
+          data="type=trigger; target=ctrl:hammer_drive; value=-50; duration=0.003; interval=4; description=Hit the beam once with the impact hammer (StrikeInterval > 0 repeats it)"/>
+    <text name="daq:property:StrikeLocation"
+          data="target=ctrl:hammer_position; unit=m; default=0.95; min=0.15; max=1.0; description=Position of the hammer along the beam, from the clamp"/>
+    <text name="daq:property:TipContactTime"
+          data="target=geom_timeconst:hammer_tip; unit=ms; scale=0.001; default=1; min=0.4; max=5; description=Hammer tip softness: contact time constant (short = hard tip, wide excitation band)"/>
+    <text name="daq:property:Damage"
+          data="target=joint_stiffness:j2; relative=1; offset=1; scale=-0.01; unit=%; default=0; min=0; max=90; description=Stiffness loss of the beam at x = 0.2 m"/>
+
+    <!-- Stream only the vertical axis of the accelerometers -->
+    <text name="daq:components:acc1" data="z"/>
+    <text name="daq:components:acc2" data="z"/>
+    <text name="daq:components:acc3" data="z"/>
+    <text name="daq:components:acc4" data="z"/>
+    <text name="daq:components:acc5" data="z"/>
+  </custom>
+</mujoco>

@@ -5,11 +5,27 @@ virtual device. Any openDAQ client (native streaming, OPC UA, DewesoftX and simi
 sees an ordinary device with sensor signals and settable properties, but the data
 comes from a digital twin.
 
-The included demo model `models/rotor.xml` is a rotor test rig:
-- A housing sits on an elastic mount, with resonance around 40 Hz (~2400 rpm).
-- A rotor turns on a hinge joint, driven by a velocity actuator.
-- A small offset mass on the rotor creates unbalance. The 1x vibration peak follows
-  `RotorSpeed` and grows with `ImbalanceMass`.
+Demo models:
+
+- **`models/beam.xml`: impact-hammer modal test of a cantilever beam** (5 kHz).
+  - A 1 m steel beam carries 5 accelerometers. A physical hammer hits it through a
+    real contact, and a force sensor sits on the hammer tip.
+  - Bending modes are at 6.0, 38, 108, 219, 374 and ~590 Hz.
+  - Tip hardness (`TipContactTime`) sets the pulse width and so the excitation
+    bandwidth: a soft tip only excites the low modes.
+  - `Damage` softens the beam at 0.2 m and shifts the modes down.
+  - `StrikeLocation` changes how strongly each mode is excited: at a node a mode
+    disappears.
+  - `Strike` fires one hit; `StrikeInterval` repeats hits automatically, for FRF averaging.
+- **`models/rotor.xml`: rotor test rig** (1 kHz).
+  - A housing sits on an elastic mount, with resonance around 40 Hz (~2400 rpm).
+  - A rotor turns on a hinge joint, driven by a velocity actuator.
+  - A small offset mass creates unbalance. The 1x vibration peak follows
+    `RotorSpeed` and grows with `ImbalanceMass`.
+
+The device code knows nothing about either model. Each model declares its own openDAQ
+properties (see [Model-declared properties](#model-declared-properties)), so a new
+twin is just a new MJCF file.
 
 ## Layout
 
@@ -18,9 +34,10 @@ mujoco_device_module/   the openDAQ module (daqmujoco://), structured like openD
   src/module_dll.cpp             DEFINE_MODULE_EXPORTS(MuJoCoDeviceModule)
   src/mujoco_device_module_impl  Module: available devices/types, onCreateDevice
   src/mujoco_device_impl         Device: model loading, properties, signals, simulation thread
+  src/model_properties           parses the daq: declarations in the MJCF <custom> section
   src/mujoco_viewer              optional GLFW/OpenGL viewer thread (after MuJoCo's sample/basic.cc)
-models/rotor.xml        demo MJCF model
-examples/mujoco_server  server app: adds daqmujoco://rotor, serves it over native streaming + OPC UA
+models/beam.xml, rotor.xml  demo MJCF models
+examples/mujoco_server  server app: adds a model's device, serves it over native streaming + OPC UA
 ```
 
 ## Device
@@ -37,27 +54,60 @@ The model directory is the first one set from this list: the module option
 project's `models/` folder (fixed at build time). `getAvailableDevices()` lists every
 `*.xml` file in that directory.
 
-Properties (all can be changed while the device is streaming):
+Built-in properties (all can be changed while the device is streaming):
 
-| Property        | Default | Effect                                                                    |
-|-----------------|---------|---------------------------------------------------------------------------|
-| `ModelPath`     | from connection string | Loads another MJCF file; the signals are rebuilt          |
-| `SampleRate`    | 1000 Hz | Sets `mjModel.opt.timestep = 1/SampleRate` (one sample per step)          |
-| `RotorSpeed`    | 1500 rpm| `ctrl` of actuator `motor` (or of the first actuator), in rad/s           |
-| `ImbalanceMass` | 5 g     | `body_mass` of body `imbalance`                                           |
-| `NoiseLevel`    | 0.02    | Std. dev. of the Gaussian noise added to each sensor value (sensor units) |
-| `ViewerEnabled` | false   | Opens or closes the 3D viewer window                                      |
+| Property        | Default                | Effect                                                              |
+|-----------------|------------------------|---------------------------------------------------------------------|
+| `ModelPath`     | from connection string | Loads another MJCF file; signals, model properties and rate are rebuilt |
+| `SampleRate`    | 1/timestep of the MJCF | Sets `mjModel.opt.timestep = 1/SampleRate` (one sample per step)    |
+| `NoiseScale`    | 1                      | Multiplies each sensor's MJCF `noise=` (Gaussian std. dev.)         |
+| `ViewerEnabled` | false                  | Opens or closes the 3D viewer window                                |
 
-You can also pass `ModelPath`, `SampleRate` and `ViewerEnabled` in the device type's
-default config when adding the device.
+The model adds its own properties on top of these, for example `RotorSpeed` for the
+rotor or `Strike` for the beam.
+
+You can also pass `ModelPath`, `SampleRate` (0 = use the model's rate) and
+`ViewerEnabled` in the device type's default config when adding the device.
+
+### Model-declared properties
+
+A model declares openDAQ properties in its MJCF `<custom>` section:
+
+```xml
+<custom>
+  <text name="daq:property:RotorSpeed"
+        data="target=ctrl:motor; unit=rpm; scale=0.1047; default=1500; min=0; max=10000"/>
+  <text name="daq:property:Damage"
+        data="target=joint_stiffness:j2; relative=1; offset=1; scale=-0.01; unit=%; max=90"/>
+  <text name="daq:property:Strike"
+        data="type=trigger; target=ctrl:hammer_drive; value=-50; duration=0.003; interval=4"/>
+  <text name="daq:components:acc1" data="z"/>
+</custom>
+```
+
+| Key                   | Meaning                                                                       |
+|-----------------------|-------------------------------------------------------------------------------|
+| `target`              | `ctrl:<actuator>`, `body_mass:<body>`, `joint_stiffness:<joint>`, `joint_damping:<joint>`, `geom_timeconst:<geom>` |
+| `scale`, `offset`     | Model value = `offset + scale * property value`                               |
+| `relative=1`          | Model value = MJCF value × (`offset + scale * property value`)                |
+| `unit`, `description`, `default`, `min`, `max` | Shown on the openDAQ property                        |
+| `type=trigger`        | Bool property: writing True applies `value` to the actuator for `duration` seconds, then reads back False. It also adds a `<Name>Interval` property (seconds, 0 = off; default `interval`) that repeats the pulse automatically. |
+
+`daq:components:<sensor>` limits which components of a sensor are streamed: `x`/`y`/`z`
+for 3-D sensors, otherwise indices.
+
+If a model declares no properties at all, every actuator becomes a property named after
+it, limited to its `ctrlrange`.
 
 Signals:
-- One `Float64` value signal per scalar sensor component, generated by walking
-  `nsensor`, `sensor_dim` and `sensor_adr`. Names come from `mj_id2name`: 3-D sensors
-  become `<name>_x/_y/_z`, other multi-dimensional sensors `<name>_<i>`. Units follow
-  the sensor type.
+- One `Float64` value signal per scalar sensor component (or per selected component),
+  generated by walking `nsensor`, `sensor_dim` and `sensor_adr`. Names come from
+  `mj_id2name`: 3-D sensors become `<name>_x/_y/_z`, other multi-dimensional sensors
+  `<name>_<i>`. Units follow the sensor type. Noise is the sensor's MJCF `noise=`
+  times `NoiseScale`.
 - One shared `Time` domain signal (`Int64`, linear rule, tick resolution
   `1/SampleRate`, Unix epoch origin), so timestamps are wall-clock absolute.
+- For `beam.xml`: `acc1_z` … `acc5_z` [m/s²] and `hammer_force` [N].
 - For `rotor.xml`: `accel_x/y/z` [m/s²], `bearing_force_x/y/z` [N] and
   `tacho` [rad/s].
 
@@ -116,16 +166,25 @@ The output goes to `build/bin/`: `mujoco_device_module.module.so` and `mujoco_se
 ## Run
 
 ```bash
-./build/bin/mujoco_server                         # headless, daqmujoco://rotor at 1 kHz
-./build/bin/mujoco_server --viewer --speed 2400   # with 3D view, at mount resonance
-./build/bin/mujoco_server --model /path/to/other.xml --rate 5000
+./build/bin/mujoco_server --model beam --viewer                 # modal test, a hit every 4 s
+./build/bin/mujoco_server --model beam --set StrikeInterval=0   # manual: set Strike = True
+./build/bin/mujoco_server --model beam --set TipContactTime=3   # soft tip
+./build/bin/mujoco_server                                       # rotor (default model), 1 kHz
+./build/bin/mujoco_server --viewer --set RotorSpeed=2400        # rotor at mount resonance
+./build/bin/mujoco_server --model /path/to/other.xml --rate 2000
 ```
+
+`--set <Property>=<value>` sets any device property, including model-declared ones.
 
 The server loads modules from the openDAQ install (`OPENDAQ_MODULES_DIR`) and from its
 own directory. It adds the device under its root and starts the native streaming and
 OPC UA servers. Connect with any openDAQ client, for example `daq.nd://127.0.0.1` or
-`daq.opcua://127.0.0.1`. Then change `RotorSpeed` / `ImbalanceMass` and look at the
-spectrum of `accel_z` or `bearing_force_z`.
+`daq.opcua://127.0.0.1`.
+
+- **Beam:** record `hammer_force` with `acc1_z` … `acc5_z` and compute FRFs, then change
+  `TipContactTime`, `StrikeLocation` or `Damage`.
+- **Rotor:** change `RotorSpeed` / `ImbalanceMass` and look at the spectrum of `accel_z`
+  or `bearing_force_z`.
 
 To use the module in another openDAQ application, add `build/bin` to the instance's
 module paths and call `instance.addDevice("daqmujoco://rotor")`.

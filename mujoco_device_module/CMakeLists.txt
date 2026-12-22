@@ -9,10 +9,12 @@ add_library(${LIB_NAME} SHARED
     include/mujoco_device_module/mujoco_device_module_impl.h
     include/mujoco_device_module/mujoco_device_impl.h
     include/mujoco_device_module/mujoco_viewer.h
+    include/mujoco_device_module/model_properties.h
     src/module_dll.cpp
     src/mujoco_device_module_impl.cpp
     src/mujoco_device_impl.cpp
     src/mujoco_viewer.cpp
+    src/model_properties.cpp
 )
 
 target_include_directories(${LIB_NAME} PRIVATE
