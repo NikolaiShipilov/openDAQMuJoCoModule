@@ -24,7 +24,7 @@ target_include_directories(${LIB_NAME} PRIVATE
 
 target_link_libraries(${LIB_NAME} PRIVATE daq::opendaq mujoco::mujoco)
 
-# What opendaq_set_module_properties() does in-tree: the ".module.so" suffix is how the
+# What opendaq_set_module_properties() does in-tree: the ".module.so"/".module.dll" suffix is how the
 # openDAQ module manager recognizes module libraries in its module paths.
 set_target_properties(${LIB_NAME} PROPERTIES
     SUFFIX "${OPENDAQ_MODULE_SUFFIX}"
@@ -42,3 +42,7 @@ if (MUJOCO_DEVICE_ENABLE_VIEWER)
     target_link_libraries(${LIB_NAME} PRIVATE glfw)
     target_compile_definitions(${LIB_NAME} PRIVATE MUJOCO_DEVICE_WITH_VIEWER)
 endif()
+
+mujoco_device_target_defaults(${LIB_NAME})
+# On Windows: mujoco.dll (and openDAQ's DLLs) next to the module, where the loader finds them
+mujoco_device_copy_runtime_dlls(${LIB_NAME})

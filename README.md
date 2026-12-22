@@ -125,13 +125,18 @@ How it runs:
 ## Build
 
 Requirements:
-- An installed openDAQ SDK (`openDAQConfig.cmake`).
+- CMake 3.21 or newer (on Windows it copies the runtime DLLs next to the binaries).
+- An installed openDAQ SDK (`openDAQConfig.cmake`). Build the module against the same
+  SDK version that the server and any client application load.
 - A prebuilt MuJoCo release with its CMake config. Tested with 4.2.0.
-- GLFW. If `find_package(glfw3)` fails, GLFW 3.4 is fetched and built (X11 backend,
-  needs the X11/Xrandr/Xinerama/Xcursor/XInput dev headers). Build with
+- GLFW. If `find_package(glfw3)` fails, GLFW 3.4 is fetched and built as a static
+  library. On Linux that uses the X11 backend, which needs the
+  X11/Xrandr/Xinerama/Xcursor/XInput dev headers. Build with
   `-DMUJOCO_DEVICE_ENABLE_VIEWER=OFF` to leave the viewer out.
 
-### 1. openDAQ SDK from a local checkout
+### Linux
+
+#### 1. openDAQ SDK from a local checkout
 
 ```bash
 D=$PWD/.deps
@@ -147,13 +152,13 @@ cmake --build $D/opendaq-build && cmake --install $D/opendaq-build
 (Add `-DCMAKE_C_COMPILER=… -DCMAKE_CXX_COMPILER=…` if the default compiler is older
 than the one openDAQ needs. On this machine that is gcc 10.2 in `~/gcc-10.2.0-install`.)
 
-### 2. MuJoCo
+#### 2. MuJoCo
 
 ```bash
 mkdir -p .deps/mujoco && tar -xzf mujoco-4.2.0-linux-x86_64.tar.gz -C .deps/mujoco
 ```
 
-### 3. This project
+#### 3. This project
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -163,7 +168,62 @@ cmake --build build
 
 The output goes to `build/bin/`: `mujoco_device_module.module.so` and `mujoco_server`.
 
+### Windows (Visual Studio 2022)
+
+Not tested on Windows yet. Run these in a PowerShell from the project folder. You need
+Visual Studio 2022 with the "Desktop development with C++" workload, CMake 3.21+ and Git.
+
+#### 1. openDAQ SDK from a local checkout
+
+```powershell
+$D = "$PWD\.deps"
+cmake -S <openDAQ checkout> -B $D\opendaq-build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_INSTALL_PREFIX="$D\opendaq-install" `
+  -DOPENDAQ_ENABLE_TESTS=OFF `
+  -DOPENDAQ_ENABLE_NATIVE_STREAMING=ON -DOPENDAQ_ENABLE_OPCUA=ON `
+  -DDAQMODULES_OPENDAQ_SERVER_MODULE=ON -DDAQMODULES_OPENDAQ_CLIENT_MODULE=ON
+cmake --build $D\opendaq-build --config Release
+cmake --install $D\opendaq-build --config Release
+```
+
+An official openDAQ binary SDK for Windows also works: point `CMAKE_PREFIX_PATH` at it.
+
+#### 2. MuJoCo
+
+Download `mujoco-4.2.0-windows-x86_64.zip` from the MuJoCo releases page. The zip has no
+top-level folder, so extract it into a named one:
+
+```powershell
+Expand-Archive mujoco-4.2.0-windows-x86_64.zip -DestinationPath .deps\mujoco\mujoco-4.2.0
+```
+
+#### 3. This project
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_PREFIX_PATH="$PWD\.deps\opendaq-install;$PWD\.deps\mujoco\mujoco-4.2.0"
+cmake --build build --config Release
+```
+
+The output goes to `build\bin\Release\`:
+- `mujoco_device_module.module.dll` and `mujoco_server.exe`
+- copies of the openDAQ DLLs and `mujoco.dll`. Windows has no RPATH, so a post-build step
+  puts each target's DLLs next to it.
+
+Things to watch on Windows:
+- **Match the configuration.** Build this project in the same configuration as the
+  openDAQ SDK: `--config Release` (or RelWithDebInfo) for a Release SDK, `--config Debug`
+  for a Debug SDK. MSVC's Debug and Release C++ runtimes don't mix; the mismatch crashes
+  or fails to load at runtime. Visual Studio opens in Debug by default. The CMake
+  configure step prints which configurations the SDK provides.
+- **Firewall.** The first run of `mujoco_server.exe` triggers a Windows Firewall prompt.
+  Allow it if clients on other machines should connect (ports 7420 native streaming,
+  4840 OPC UA).
+- **Viewer.** GLFW uses its Win32 backend; no extra packages are needed.
+
 ## Run
+
+On Windows use `.\build\bin\Release\mujoco_server.exe` with the same arguments.
 
 ```bash
 ./build/bin/mujoco_server --model beam --viewer                 # modal test, a hit every 4 s
@@ -176,8 +236,8 @@ The output goes to `build/bin/`: `mujoco_device_module.module.so` and `mujoco_se
 
 `--set <Property>=<value>` sets any device property, including model-declared ones.
 
-The server loads modules from the openDAQ install (`OPENDAQ_MODULES_DIR`) and from its
-own directory. It adds the device under its root and starts the native streaming and
+The server loads modules from the openDAQ install (`OPENDAQ_MODULES_DIR`, `bin/modules`
+on Windows) and from its own directory. It adds the device under its root and starts the native streaming and
 OPC UA servers. Connect with any openDAQ client, for example `daq.nd://127.0.0.1` or
 `daq.opcua://127.0.0.1`.
 
