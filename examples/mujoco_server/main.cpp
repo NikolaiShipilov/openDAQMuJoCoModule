@@ -24,7 +24,7 @@ using namespace daq;
 
 static std::atomic<bool> stopRequested{false};
 
-int main(int argc, char* argv[])
+static int run(int argc, char* argv[])
 {
     std::string model = "rotor";
     Int rate = 0;  // 0: the model's own timestep
@@ -102,4 +102,17 @@ int main(int argc, char* argv[])
 
     std::cout << "Stopping" << std::endl;
     return 0;
+}
+
+int main(int argc, char* argv[])
+{
+    try
+    {
+        return run(argc, argv);
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "Error: " << e.what() << std::endl;
+        return 1;
+    }
 }

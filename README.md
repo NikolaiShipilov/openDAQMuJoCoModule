@@ -205,7 +205,7 @@ The output goes to `build/bin/`: `mujoco_device_module.module.so` and `mujoco_se
 
 ### Windows (Visual Studio 2022)
 
-Not tested on Windows yet. Run these in a PowerShell from the project folder. You need
+Run these in a PowerShell from the project folder. You need
 Visual Studio 2022 with the "Desktop development with C++" workload, CMake 3.21+ and Git.
 
 #### 1. openDAQ SDK from a local checkout
