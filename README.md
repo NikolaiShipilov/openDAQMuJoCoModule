@@ -18,8 +18,21 @@ Demo models:
     disappears.
   - `Strike` fires one hit; `StrikeInterval` repeats hits automatically, for FRF averaging.
 - **`models/duck.xml`: squeeze test of a rubber duck** (10 kHz).
-  - A finger presses the duck's back. The rubber shell and the air inside it, which
-    escapes through the whistle hole, are modelled as springs and a damper.
+  - A press with a rubber-tipped plunger squeezes the duck's back.
+  - The duck is modelled as an **air spring**: a closed volume of air that is compressed
+    and can leak out through an orifice (the whistle in the middle of the bottom).
+    In lumped form:
+    - the trapped air is a spring, k = γ·p₀·A²/V (A = 20 cm² effective area, V = 150 mL);
+    - the whistle hole is a damper in series with it (flow resistance ~ 1/d⁴);
+    - the rubber shell is a spring in parallel with both.
+
+    ```
+    base ──[whistle: damper]── air plug ──[trapped air: spring]── top shell
+      └────────────────────[rubber: spring + damping]───────────────┘
+    ```
+    `pressure` comes from the air-spring compression, `airflow` from the leak rate.
+    MuJoCo has no air, so these are slide joints and a tendon; the duck's shape is
+    only for the viewer.
   - Signals: finger force, compression, airflow through the whistle, internal pressure,
     head accelerometer and base force.
   - A fast squeeze (`SqueezeTime`) or a small hole (`WhistleSize`) gives a high pressure
