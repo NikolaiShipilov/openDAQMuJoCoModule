@@ -128,13 +128,15 @@
     <motor name="hammer_drive" joint="hammer_z" ctrlrange="-500 0"/>
   </actuator>
 
+  <!-- cutoff = measuring range: MuJoCo clamps the sensor there, and the device reports it
+       as the openDAQ signal's value range (after daq:signal scaling) -->
   <sensor>
-    <accelerometer name="acc1" site="acc1_site" noise="0.005"/>
-    <accelerometer name="acc2" site="acc2_site" noise="0.005"/>
-    <accelerometer name="acc3" site="acc3_site" noise="0.005"/>
-    <accelerometer name="acc4" site="acc4_site" noise="0.005"/>
-    <accelerometer name="acc5" site="acc5_site" noise="0.005"/>
-    <touch name="hammer_force" site="tip_site" noise="0.05"/>
+    <accelerometer name="acc1" site="acc1_site" noise="0.005" cutoff="5000"/>
+    <accelerometer name="acc2" site="acc2_site" noise="0.005" cutoff="5000"/>
+    <accelerometer name="acc3" site="acc3_site" noise="0.005" cutoff="5000"/>
+    <accelerometer name="acc4" site="acc4_site" noise="0.005" cutoff="5000"/>
+    <accelerometer name="acc5" site="acc5_site" noise="0.005" cutoff="5000"/>
+    <touch name="hammer_force" site="tip_site" noise="0.05" cutoff="2000"/>
   </sensor>
 
   <custom>

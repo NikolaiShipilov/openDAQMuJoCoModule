@@ -138,6 +138,10 @@ Signals:
   `mj_id2name`: 3-D sensors become `<name>_x/_y/_z`, other multi-dimensional sensors
   `<name>_<i>`. Units follow the sensor type. Noise is the sensor's MJCF `noise=`
   times `NoiseScale`.
+- The signal's value range comes from the sensor's MJCF `cutoff=`, its measuring range:
+  MuJoCo clamps the sensor there, like a transducer that saturates. Real-valued sensors
+  get ±cutoff, touch sensors 0…cutoff, converted by `daq:signal` scaling. Sensors
+  without `cutoff` have no range. (The added noise can go slightly past the range.)
 - One shared `Time` domain signal (`Int64`, linear rule, tick resolution
   `1/SampleRate`, Unix epoch origin), so timestamps are wall-clock absolute.
 - For `beam.xml`: `acc1_z` … `acc5_z` [m/s²] and `hammer_force` [N].

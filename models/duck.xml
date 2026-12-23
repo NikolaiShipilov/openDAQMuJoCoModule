@@ -187,13 +187,15 @@
     <position name="finger_press" joint="finger_z" kp="4000" ctrlrange="-0.05 0" timeconst="0.02"/>
   </actuator>
 
+  <!-- cutoff = measuring range: MuJoCo clamps the sensor there, and the device reports it
+       as the openDAQ signal's value range (after daq:signal scaling) -->
   <sensor>
-    <touch name="squeeze_force" site="finger_touch" noise="0.02"/>
-    <tendonpos name="compression" tendon="compression" noise="0.00001"/>
-    <jointvel name="airflow" joint="leak" noise="0.0005"/>
-    <jointpos name="pressure" joint="air_spring" noise="0.000005"/>
-    <accelerometer name="head_acc" site="head_imu" noise="0.02"/>
-    <touch name="base_force" site="base_touch" noise="0.02"/>
+    <touch name="squeeze_force" site="finger_touch" noise="0.02" cutoff="50"/>
+    <tendonpos name="compression" tendon="compression" noise="0.00001" cutoff="0.03"/>
+    <jointvel name="airflow" joint="leak" noise="0.0005" cutoff="2.5"/>
+    <jointpos name="pressure" joint="air_spring" noise="0.000005" cutoff="0.00528681"/>
+    <accelerometer name="head_acc" site="head_imu" noise="0.02" cutoff="2000"/>
+    <touch name="base_force" site="base_touch" noise="0.02" cutoff="50"/>
   </sensor>
 
   <custom>

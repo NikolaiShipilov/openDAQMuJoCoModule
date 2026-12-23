@@ -78,10 +78,12 @@
     <velocity name="motor" joint="spin" kv="0.05" ctrlrange="0 1100"/>
   </actuator>
 
+  <!-- cutoff = measuring range: MuJoCo clamps the sensor there, and the device reports it
+       as the openDAQ signal's value range (after daq:signal scaling) -->
   <sensor>
-    <accelerometer name="accel" site="accel_site" noise="0.02"/>
-    <force name="bearing_force" site="bearing" noise="0.02"/>
-    <jointvel name="tacho" joint="spin" noise="0.02"/>
+    <accelerometer name="accel" site="accel_site" noise="0.02" cutoff="500"/>
+    <force name="bearing_force" site="bearing" noise="0.02" cutoff="1000"/>
+    <jointvel name="tacho" joint="spin" noise="0.02" cutoff="1200"/>
   </sensor>
 
   <custom>

@@ -10,6 +10,7 @@
 #include <opendaq/device_info_factory.h>
 #include <opendaq/device_type_factory.h>
 #include <opendaq/packet_factory.h>
+#include <opendaq/range_factory.h>
 #include <opendaq/thread_name.h>
 
 #include <cmath>
@@ -377,12 +378,29 @@ void MuJoCoDeviceImpl::createSignals()
         const auto scaling = sensorScaling(m, i);
         const auto unit = scaling.unit.empty() ? sensorUnit(m, i) : UnitPtr(Unit(scaling.unit));
 
+        // Value range from the MJCF sensor cutoff: MuJoCo clamps the sensor to it, like a
+        // transducer saturating at the end of its measuring range. Real-valued sensors give
+        // [-cutoff, cutoff], positive ones (touch) [0, cutoff]; then the daq:signal scaling.
+        RangePtr range;
+        const double cutoff = m->sensor_cutoff[i];
+        const int datatype = m->sensor_datatype[i];
+        if (cutoff > 0.0 && (datatype == mjDATATYPE_REAL || datatype == mjDATATYPE_POSITIVE))
+        {
+            double low = scaling.offset + scaling.scale * (datatype == mjDATATYPE_POSITIVE ? 0.0 : -cutoff);
+            double high = scaling.offset + scaling.scale * cutoff;
+            if (low > high)
+                std::swap(low, high);
+            range = Range(low, high);
+        }
+
         for (const int c : sensorComponents(m, i))
         {
             const auto name = componentName(sensorName, dim, c);
             auto builder = DataDescriptorBuilder().setSampleType(SampleType::Float64).setName(name);
             if (unit.assigned())
                 builder.setUnit(unit);
+            if (range.assigned())
+                builder.setValueRange(range);
             const auto descriptor = builder.build();
 
             auto signal = createAndAddSignal(name, descriptor);
