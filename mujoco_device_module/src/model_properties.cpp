@@ -12,6 +12,7 @@ namespace
 {
 const std::string PropertyPrefix = "daq:property:";
 const std::string ComponentsPrefix = "daq:components:";
+const std::string SignalPrefix = "daq:signal:";
 
 std::string trim(const std::string& s)
 {
@@ -75,8 +76,19 @@ void resolveTarget(const mjModel* m, ModelProperty& p, const std::string& target
         {"body_mass", {ModelProperty::Target::BodyMass, mjOBJ_BODY}},
         {"joint_stiffness", {ModelProperty::Target::JointStiffness, mjOBJ_JOINT}},
         {"joint_damping", {ModelProperty::Target::JointDamping, mjOBJ_JOINT}},
+        {"tendon_stiffness", {ModelProperty::Target::TendonStiffness, mjOBJ_TENDON}},
         {"geom_timeconst", {ModelProperty::Target::GeomTimeconst, mjOBJ_GEOM}},
+        {"actuator_timeconst", {ModelProperty::Target::ActuatorTimeconst, mjOBJ_ACTUATOR}},
     };
+
+    // trigger_value / trigger_duration name another property: resolved once all are parsed
+    if (kind == "trigger_value" || kind == "trigger_duration")
+    {
+        p.target = kind == "trigger_value" ? ModelProperty::Target::TriggerValue : ModelProperty::Target::TriggerDuration;
+        p.targetName = objName;
+        return;
+    }
+
     const auto it = kinds.find(kind);
     if (it == kinds.end())
         throw std::runtime_error(where + ": unknown target kind \"" + kind + "\"");
@@ -92,7 +104,14 @@ void resolveTarget(const mjModel* m, ModelProperty& p, const std::string& target
         case ModelProperty::Target::BodyMass:       p.base = m->body_mass[p.id]; break;
         case ModelProperty::Target::JointStiffness: p.base = m->jnt_stiffness[p.id]; break;
         case ModelProperty::Target::JointDamping:   p.base = m->dof_damping[m->jnt_dofadr[p.id]]; break;
+        case ModelProperty::Target::TendonStiffness: p.base = m->tendon_stiffness[p.id]; break;
         case ModelProperty::Target::GeomTimeconst:  p.base = m->geom_solref[p.id * mjNREF]; break;
+        case ModelProperty::Target::ActuatorTimeconst:
+            if (m->actuator_dyntype[p.id] != mjDYN_FILTER && m->actuator_dyntype[p.id] != mjDYN_FILTEREXACT)
+                throw std::runtime_error(where + ": actuator \"" + objName + "\" has no timeconst (filter dynamics)");
+            p.base = m->actuator_dynprm[p.id * mjNDYN];
+            break;
+        default: break;
     }
 }
 
@@ -147,6 +166,7 @@ ModelProperty parseDeclaration(const mjModel* m, const std::string& name, const 
 
     p.scale = number("scale", 1.0);
     p.offset = number("offset", 0.0);
+    p.power = number("power", 1.0);
     if (const auto* s = get("relative"))
         p.relative = *s == "1" || *s == "true";
     if (get("min"))
@@ -176,6 +196,20 @@ std::vector<ModelProperty> parseModelProperties(const mjModel* m)
             result.push_back(parseDeclaration(m, name.substr(PropertyPrefix.size()), textData(m, i)));
     }
 
+    for (auto& p : result)
+    {
+        if (p.target != ModelProperty::Target::TriggerValue && p.target != ModelProperty::Target::TriggerDuration)
+            continue;
+        const auto it = std::find_if(result.begin(), result.end(), [&](const ModelProperty& t)
+                                     { return t.name == p.targetName && t.type == ModelProperty::Type::Trigger; });
+        if (it == result.end())
+            throw std::runtime_error("daq:property:" + p.name + ": no trigger property named \"" + p.targetName + "\"");
+        if (p.type != ModelProperty::Type::Value)
+            throw std::runtime_error("daq:property:" + p.name + ": only a value property can target a trigger");
+        p.id = static_cast<int>(it - result.begin());
+        p.base = p.target == ModelProperty::Target::TriggerValue ? it->pulseValue : it->pulseDuration;
+    }
+
     if (!result.empty())
         return result;
 
@@ -201,20 +235,27 @@ std::vector<ModelProperty> parseModelProperties(const mjModel* m)
     return result;
 }
 
-void applyModelProperty(mjModel* m, mjData* d, const ModelProperty& p)
+void applyModelProperty(mjModel* m, mjData* d, std::vector<ModelProperty>& all, const ModelProperty& p)
 {
     if (p.type != ModelProperty::Type::Value)
         return;
 
-    const double linear = p.offset + p.scale * p.value;
+    const double x = p.power == 1.0 ? p.value : std::pow(p.value, p.power);
+    const double linear = p.offset + p.scale * x;
     const double v = p.relative ? p.base * linear : linear;
+    if (!std::isfinite(v))
+        return;  // e.g. 0^-4: keep the previous model value
     switch (p.target)
     {
         case ModelProperty::Target::Ctrl:           d->ctrl[p.id] = v; break;
         case ModelProperty::Target::BodyMass:       m->body_mass[p.id] = v; break;
         case ModelProperty::Target::JointStiffness: m->jnt_stiffness[p.id] = v; break;
         case ModelProperty::Target::JointDamping:   m->dof_damping[m->jnt_dofadr[p.id]] = v; break;
+        case ModelProperty::Target::TendonStiffness: m->tendon_stiffness[p.id] = v; break;
         case ModelProperty::Target::GeomTimeconst:  m->geom_solref[p.id * mjNREF] = v; break;
+        case ModelProperty::Target::ActuatorTimeconst: m->actuator_dynprm[p.id * mjNDYN] = std::max(v, m->opt.timestep); break;
+        case ModelProperty::Target::TriggerValue:   all[p.id].pulseValue = v; break;
+        case ModelProperty::Target::TriggerDuration: all[p.id].pulseDuration = std::max(0.0, v); break;
     }
 }
 
@@ -277,6 +318,32 @@ std::vector<int> sensorComponents(const mjModel* m, int sensorId)
     for (int c = 0; c < dim; ++c)
         all[c] = c;
     return all;
+}
+
+SignalScaling sensorScaling(const mjModel* m, int sensorId)
+{
+    SignalScaling result;
+    const char* sensorName = mj_id2name(m, mjOBJ_SENSOR, sensorId);
+    if (!sensorName)
+        return result;
+
+    const std::string key = SignalPrefix + sensorName;
+    const int textId = mj_name2id(m, mjOBJ_TEXT, key.c_str());
+    if (textId < 0)
+        return result;
+
+    for (const auto& [k, v] : parseKeyValues(textData(m, textId), key))
+    {
+        if (k == "unit")
+            result.unit = v;
+        else if (k == "scale")
+            result.scale = toNumber(v, k, key);
+        else if (k == "offset")
+            result.offset = toNumber(v, k, key);
+        else
+            throw std::runtime_error(key + ": unknown key \"" + k + "\"");
+    }
+    return result;
 }
 
 END_NAMESPACE_MUJOCO_DEVICE_MODULE

@@ -66,6 +66,8 @@ private:
         DataDescriptorPtr descriptor;
         int sensorDataAddress;
         double noiseSigma;  // MJCF sensor noise=, scaled by NoiseScale
+        double scale;       // daq:signal: streamed = offset + scale * (sensor value + noise)
+        double offset;
     };
 
     void initProperties(const PropertyObjectPtr& config);

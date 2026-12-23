@@ -1,0 +1,173 @@
+<!--
+  Squeeze test of a rubber duck: a digital twin of the duck's mechanics and of the air
+  pushed through its whistle.
+
+  Lumped model (A = 20 cm^2 effective "piston" area of the squeezed shell, V = 150 mL air):
+    - The top shell (back, head, beak) moves vertically against the base. The rubber is a
+      spring between them: tendon "compression" (= leak + air_spring), 700 N/m.
+    - The air is a spring in series with a damper:
+        air_spring  compressibility of the trapped air, k = 1.4 * p0 * A^2 / V = 3783 N/m
+        leak        flow through the whistle hole: damping 10 N*s/m for a 3 mm hole
+      A tiny "air plug" body (1 g, gravity compensated) sits between them.
+    - What this gives: air spring compression -> pressure = k * x / A;
+      leak velocity -> airflow = A * v. A fast squeeze compresses the air before it can
+      escape (high pressure peak, strong flow burst); a slow one lets it leak out at low
+      pressure. When the finger lets go, the rubber springs back and sucks air in.
+  Most of the duck's mass (32 g) is in the base; the squeezed part of the shell moves
+  only ~6 g. The duck stands on the table inside a low fixture, so it can rock and the head
+  rings after a squeeze. A fast release can unload the base for a few ms (base_force ~ 0).
+
+  Finger: a position servo above the middle of the back, 10 mm above it at rest. Squeeze
+  moves it down for SqueezeDuration; SqueezeTime is the time constant with which it presses
+  and lets go (speed).
+
+  Sensors (openDAQ signals):
+    squeeze_force    finger force on the duck's back                         [N]
+    compression      how far the shell is squashed                           [mm]
+    airflow          air through the whistle, + out (squeeze), - in          [L/s]
+    pressure         air pressure inside the duck, relative to outside       [Pa]
+    head_acc_x/z     accelerometer in the head                               [m/s^2]
+    base_force       force of the duck's base on the table                   [N]
+
+  openDAQ properties and signal scaling are declared in <custom> below
+  (see README: "Model-declared properties").
+-->
+<mujoco model="duck">
+  <compiler angle="radian" autolimits="true"/>
+
+  <!-- 10 kHz: the air spring and the squeeze transients are fast -->
+  <option timestep="0.0001" integrator="implicitfast" gravity="0 0 -9.81"/>
+
+  <visual>
+    <global azimuth="150" elevation="-18"/>
+    <headlight ambient="0.4 0.4 0.4" diffuse="0.6 0.6 0.6"/>
+    <map znear="0.002"/>
+  </visual>
+
+  <statistic center="-0.02 0 0.09" extent="0.32"/>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512"
+             rgb1="0.22 0.24 0.27" rgb2="0.28 0.30 0.33"/>
+    <material name="grid" texture="grid" texrepeat="6 6" reflectance="0.1"/>
+    <material name="rubber" rgba="1 0.82 0.08 1" specular="0.4" shininess="0.6"/>
+    <material name="beak" rgba="1 0.45 0.05 1"/>
+    <material name="eye" rgba="0.05 0.05 0.05 1" specular="0.9"/>
+    <material name="probe_tip" rgba="0.12 0.12 0.13 1" specular="0.2"/>
+    <material name="steel" rgba="0.70 0.72 0.76 1" specular="0.8" shininess="0.8"/>
+    <material name="stand" rgba="0.20 0.35 0.55 1"/>
+    <material name="fixture" rgba="0.35 0.38 0.42 1"/>
+  </asset>
+
+  <default>
+    <!-- Contacts: base <-> table (bit 1), finger pad <-> duck back (bit 2); nothing else -->
+    <geom contype="0" conaffinity="0" material="rubber"/>
+    <site rgba="0 0 0 0"/>
+  </default>
+
+  <worldbody>
+    <light pos="0.2 -0.2 0.6" dir="-0.3 0.3 -1" diffuse="0.6 0.6 0.6"/>
+    <geom name="table" type="plane" size="0.3 0.3 0.01" material="grid" contype="1" conaffinity="1"/>
+    <!-- Fixture: a low frame around the base (1 mm clearance) keeps the duck from creeping
+         away over many squeezes -->
+    <geom type="box" size="0.0015 0.0385 0.003" pos="0.0365 0 0.003" material="fixture" contype="1" conaffinity="1"/>
+    <geom type="box" size="0.0015 0.0385 0.003" pos="-0.0365 0 0.003" material="fixture" contype="1" conaffinity="1"/>
+    <geom type="box" size="0.0385 0.0015 0.003" pos="0 0.0365 0.003" material="fixture" contype="1" conaffinity="1"/>
+    <geom type="box" size="0.0385 0.0015 0.003" pos="0 -0.0365 0.003" material="fixture" contype="1" conaffinity="1"/>
+
+    <!-- Press stand: column behind the duck, arm over it, guide bushing for the plunger -->
+    <geom type="box" size="0.022 0.022 0.003" pos="-0.095 0 0.003" material="stand"/>
+    <geom type="box" size="0.007 0.007 0.085" pos="-0.095 0 0.088" material="stand"/>
+    <geom type="box" size="0.05 0.007 0.005" pos="-0.048 0 0.168" material="stand"/>
+    <geom type="cylinder" size="0.008 0.009" pos="0 0 0.168" material="steel"/>
+
+    <!-- "Finger": a plunger with a rubber ball tip (the contact geom) -->
+    <body name="finger" pos="0 0 0.078" gravcomp="1">
+      <joint name="finger_z" type="slide" axis="0 0 1" range="-0.05 0.005" damping="20"/>
+      <geom name="finger_pad" type="sphere" size="0.008" mass="0.01" material="probe_tip"
+            contype="2" conaffinity="2" priority="1" solref="0.008 1"/>
+      <geom type="cylinder" size="0.011 0.003" pos="0 0 0.009" mass="0.004" material="steel"/>
+      <geom type="cylinder" fromto="0 0 0.012 0 0 0.125" size="0.0035" mass="0.006" material="steel"/>
+      <site name="finger_touch" type="sphere" size="0.0095"/>
+    </body>
+
+    <body name="duck">
+      <freejoint/>
+      <geom name="base" type="cylinder" size="0.034 0.004" pos="0 0 0.004" mass="0.020"
+            contype="1" conaffinity="1" condim="4" friction="1 0.02 0.002"/>
+      <geom type="ellipsoid" size="0.05 0.036 0.022" pos="0 0 0.024" mass="0.012"/>
+      <site name="base_touch" type="box" size="0.036 0.036 0.003"/>
+
+      <body name="air_plug" gravcomp="1">
+        <joint name="leak" type="slide" axis="0 0 1" damping="10"/>
+        <inertial pos="0 0 0.03" mass="0.001" diaginertia="1e-8 1e-8 1e-8"/>
+
+        <body name="duck_top">
+          <joint name="air_spring" type="slide" axis="0 0 1" stiffness="3783"/>
+          <geom name="back" type="ellipsoid" size="0.05 0.035 0.025" pos="0 0 0.035" mass="0.004"
+                contype="2" conaffinity="2"/>
+          <geom type="ellipsoid" size="0.014 0.011 0.007" pos="-0.05 0 0.052" euler="0 -0.6 0" mass="0.0005"/>
+          <geom type="sphere" size="0.022" pos="0.036 0 0.075" mass="0.002"/>
+          <geom type="ellipsoid" size="0.016 0.011 0.005" pos="0.06 0 0.07" mass="0.0005" material="beak"/>
+          <geom type="sphere" size="0.003" pos="0.051 0.013 0.083" mass="0" material="eye"/>
+          <geom type="sphere" size="0.003" pos="0.051 -0.013 0.083" mass="0" material="eye"/>
+          <site name="head_imu" pos="0.036 0 0.075" size="0.004"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <tendon>
+    <!-- Total shell movement = air leaked + air compressed; the rubber acts on the total.
+         damping: losses in the rubber itself (about 30 % of critical for the shell) -->
+    <fixed name="compression" stiffness="700" damping="2" range="-0.025 0.005">
+      <joint joint="leak" coef="1"/>
+      <joint joint="air_spring" coef="1"/>
+    </fixed>
+  </tendon>
+
+  <actuator>
+    <!-- timeconst: the servo target follows ctrl smoothly, so the finger presses and lets go
+         like a hand rather than jumping (SqueezeTime) -->
+    <position name="finger_press" joint="finger_z" kp="4000" ctrlrange="-0.05 0" timeconst="0.02"/>
+  </actuator>
+
+  <sensor>
+    <touch name="squeeze_force" site="finger_touch" noise="0.02"/>
+    <tendonpos name="compression" tendon="compression" noise="0.00001"/>
+    <jointvel name="airflow" joint="leak" noise="0.0005"/>
+    <jointpos name="pressure" joint="air_spring" noise="0.000005"/>
+    <accelerometer name="head_acc" site="head_imu" noise="0.02"/>
+    <touch name="base_force" site="base_touch" noise="0.02"/>
+  </sensor>
+
+  <custom>
+    <!-- Signals: convert the lumped-model quantities into what a test rig would measure.
+         airflow  = -A * leak velocity           (A = 0.002 m^2, m^3/s -> L/s)
+         pressure = -k_air / A * air spring compression -->
+    <text name="daq:signal:compression" data="unit=mm; scale=-1000"/>
+    <text name="daq:signal:airflow" data="unit=L/s; scale=-2"/>
+    <text name="daq:signal:pressure" data="unit=Pa; scale=-1891500"/>
+    <text name="daq:components:head_acc" data="xz"/>
+
+    <!-- The finger rests 10 mm above the back: the servo target is -(10 mm + depth) -->
+    <text name="daq:property:Squeeze"
+          data="type=trigger; target=ctrl:finger_press; value=-0.025; duration=0.3; interval=2;
+                description=Squeeze the duck once (reads back False)"/>
+    <text name="daq:property:SqueezeDepth"
+          data="target=trigger_value:Squeeze; offset=-0.010; scale=-0.001; unit=mm; default=15; min=0; max=25;
+                description=How far the finger pushes into the duck"/>
+    <text name="daq:property:SqueezeDuration"
+          data="target=trigger_duration:Squeeze; scale=0.001; unit=ms; default=300; min=10; max=5000;
+                description=How long the finger holds the squeeze"/>
+    <text name="daq:property:SqueezeTime"
+          data="target=actuator_timeconst:finger_press; scale=0.001; unit=ms; default=20; min=2; max=500;
+                description=Finger motion time constant: small = fast squeeze and release"/>
+    <text name="daq:property:RubberStiffness"
+          data="target=tendon_stiffness:compression; relative=1; scale=0.01; unit=%; default=100; min=30; max=300;
+                description=Stiffness of the rubber, relative to the nominal duck"/>
+    <text name="daq:property:WhistleSize"
+          data="target=joint_damping:leak; relative=1; scale=81; power=-4; unit=mm; default=3; min=2; max=4;
+                description=Diameter of the whistle hole (flow resistance ~ 1/d^4)"/>
+  </custom>
+</mujoco>

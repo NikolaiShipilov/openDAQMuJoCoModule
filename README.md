@@ -17,6 +17,16 @@ Demo models:
   - `StrikeLocation` changes how strongly each mode is excited: at a node a mode
     disappears.
   - `Strike` fires one hit; `StrikeInterval` repeats hits automatically, for FRF averaging.
+- **`models/duck.xml`: squeeze test of a rubber duck** (10 kHz).
+  - A finger presses the duck's back. The rubber shell and the air inside it, which
+    escapes through the whistle hole, are modelled as springs and a damper.
+  - Signals: finger force, compression, airflow through the whistle, internal pressure,
+    head accelerometer and base force.
+  - A fast squeeze (`SqueezeTime`) or a small hole (`WhistleSize`) gives a high pressure
+    peak; a slow squeeze lets the air leak out at low pressure. On release the rubber
+    springs back and sucks the air back in (negative pressure and flow).
+  - `Squeeze` presses once and `SqueezeInterval` repeats it. `SqueezeDepth`,
+    `SqueezeDuration` and `RubberStiffness` change the test.
 - **`models/rotor.xml`: rotor test rig** (1 kHz).
   - A housing sits on an elastic mount, with resonance around 40 Hz (~2400 rpm).
   - A rotor turns on a hinge joint, driven by a velocity actuator.
@@ -36,7 +46,7 @@ mujoco_device_module/   the openDAQ module (daqmujoco://), structured like openD
   src/mujoco_device_impl         Device: model loading, properties, signals, simulation thread
   src/model_properties           parses the daq: declarations in the MJCF <custom> section
   src/mujoco_viewer              optional GLFW/OpenGL viewer thread (after MuJoCo's sample/basic.cc)
-models/beam.xml, rotor.xml  demo MJCF models
+models/beam.xml, duck.xml, rotor.xml  demo MJCF models
 examples/mujoco_server  server app: adds a model's device, serves it over native streaming + OPC UA
 ```
 
@@ -82,19 +92,29 @@ A model declares openDAQ properties in its MJCF `<custom>` section:
   <text name="daq:property:Strike"
         data="type=trigger; target=ctrl:hammer_drive; value=-50; duration=0.003; interval=4"/>
   <text name="daq:components:acc1" data="z"/>
+  <text name="daq:signal:airflow" data="unit=L/s; scale=-2"/>
 </custom>
 ```
 
 | Key                   | Meaning                                                                       |
 |-----------------------|-------------------------------------------------------------------------------|
-| `target`              | `ctrl:<actuator>`, `body_mass:<body>`, `joint_stiffness:<joint>`, `joint_damping:<joint>`, `geom_timeconst:<geom>` |
+| `target`              | `ctrl:<actuator>`, `body_mass:<body>`, `joint_stiffness:<joint>`, `joint_damping:<joint>`, `tendon_stiffness:<tendon>`, `geom_timeconst:<geom>`, `actuator_timeconst:<actuator>` (actuator needs `timeconst=`), `trigger_value:<trigger>`, `trigger_duration:<trigger>` |
 | `scale`, `offset`     | Model value = `offset + scale * property value`                               |
-| `relative=1`          | Model value = MJCF value × (`offset + scale * property value`)                |
+| `power`               | Model value = `offset + scale * property value^power` (default 1)             |
+| `relative=1`          | Model value = MJCF value × (`offset + scale * …`). For `trigger_*` targets: the trigger's declared `value` / `duration` |
 | `unit`, `description`, `default`, `min`, `max` | Shown on the openDAQ property                        |
 | `type=trigger`        | Bool property: writing True applies `value` to the actuator for `duration` seconds, then reads back False. It also adds a `<Name>Interval` property (seconds, 0 = off; default `interval`) that repeats the pulse automatically. |
 
+`trigger_value` and `trigger_duration` let a value property change another (trigger)
+property's pulse: for the duck, `SqueezeDepth` and `SqueezeDuration` set the `Squeeze` pulse.
+
 `daq:components:<sensor>` limits which components of a sensor are streamed: `x`/`y`/`z`
 for 3-D sensors, otherwise indices.
+
+`daq:signal:<sensor>` converts a sensor's value for streaming: streamed value =
+`offset + scale * (sensor value + noise)`, with `unit` replacing the unit derived from the
+sensor type. Keys: `unit`, `scale`, `offset`. The duck uses it to turn joint movements
+into L/s and Pa.
 
 If a model declares no properties at all, every actuator becomes a property named after
 it, limited to its `ctrlrange`.
@@ -108,6 +128,8 @@ Signals:
 - One shared `Time` domain signal (`Int64`, linear rule, tick resolution
   `1/SampleRate`, Unix epoch origin), so timestamps are wall-clock absolute.
 - For `beam.xml`: `acc1_z` … `acc5_z` [m/s²] and `hammer_force` [N].
+- For `duck.xml`: `squeeze_force` [N], `compression` [mm], `airflow` [L/s], `pressure` [Pa],
+  `head_acc_x/z` [m/s²] and `base_force` [N].
 - For `rotor.xml`: `accel_x/y/z` [m/s²], `bearing_force_x/y/z` [N] and
   `tacho` [rad/s].
 
@@ -229,6 +251,8 @@ On Windows use `.\build\bin\Release\mujoco_server.exe` with the same arguments.
 ./build/bin/mujoco_server --model beam --viewer                 # modal test, a hit every 4 s
 ./build/bin/mujoco_server --model beam --set StrikeInterval=0   # manual: set Strike = True
 ./build/bin/mujoco_server --model beam --set TipContactTime=3   # soft tip
+./build/bin/mujoco_server --model duck --viewer                 # rubber duck, squeezed every 2 s
+./build/bin/mujoco_server --model duck --set SqueezeTime=5      # fast squeezes
 ./build/bin/mujoco_server                                       # rotor (default model), 1 kHz
 ./build/bin/mujoco_server --viewer --set RotorSpeed=2400        # rotor at mount resonance
 ./build/bin/mujoco_server --model /path/to/other.xml --rate 2000
@@ -243,6 +267,8 @@ OPC UA servers. Connect with any openDAQ client, for example `daq.nd://127.0.0.1
 
 - **Beam:** record `hammer_force` with `acc1_z` … `acc5_z` and compute FRFs, then change
   `TipContactTime`, `StrikeLocation` or `Damage`.
+- **Duck:** plot `pressure` and `airflow` with `squeeze_force`, then change `SqueezeTime`,
+  `WhistleSize` or `RubberStiffness`.
 - **Rotor:** change `RotorSpeed` / `ImbalanceMass` and look at the spectrum of `accel_z`
   or `bearing_force_z`.
 

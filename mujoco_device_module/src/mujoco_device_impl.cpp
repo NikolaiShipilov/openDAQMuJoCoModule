@@ -237,7 +237,10 @@ void MuJoCoDeviceImpl::loadModel(const std::string& path, Int sampleRate)
     {
         newProperties = parseModelProperties(newModel.get());
         for (int i = 0; i < static_cast<int>(newModel->nsensor); ++i)
-            sensorComponents(newModel.get(), i);  // validate daq:components: now rather than mid-reload
+        {
+            sensorComponents(newModel.get(), i);  // validate daq:components: and daq:signal: now rather than mid-reload
+            sensorScaling(newModel.get(), i);
+        }
     }
     catch (const std::exception& e)
     {
@@ -269,7 +272,7 @@ void MuJoCoDeviceImpl::loadModel(const std::string& path, Int sampleRate)
 void MuJoCoDeviceImpl::applyModelPropertiesLocked()
 {
     for (const auto& p : modelProperties)
-        applyModelProperty(model.get(), data.get(), p);
+        applyModelProperty(model.get(), data.get(), modelProperties, p);
 }
 
 ModelProperty* MuJoCoDeviceImpl::modelPropertyLocked(size_t index, uint64_t generation)
@@ -349,7 +352,7 @@ void MuJoCoDeviceImpl::addModelProperties()
             if (auto* mp = modelPropertyLocked(index, generation))
             {
                 mp->value = args.getValue();
-                applyModelProperty(model.get(), data.get(), *mp);
+                applyModelProperty(model.get(), data.get(), modelProperties, *mp);
             }
         };
         modelPropertyNames.push_back(name);
@@ -371,7 +374,8 @@ void MuJoCoDeviceImpl::createSignals()
         const char* rawName = mj_id2name(m, mjOBJ_SENSOR, i);
         const std::string sensorName = rawName ? rawName : "sensor" + std::to_string(i);
         const int dim = m->sensor_dim[i];
-        const auto unit = sensorUnit(m, i);
+        const auto scaling = sensorScaling(m, i);
+        const auto unit = scaling.unit.empty() ? sensorUnit(m, i) : UnitPtr(Unit(scaling.unit));
 
         for (const int c : sensorComponents(m, i))
         {
@@ -383,7 +387,7 @@ void MuJoCoDeviceImpl::createSignals()
 
             auto signal = createAndAddSignal(name, descriptor);
             signal.setDomainSignal(timeSignal);
-            sensorSignals.push_back({signal, descriptor, m->sensor_adr[i] + c, m->sensor_noise[i]});
+            sensorSignals.push_back({signal, descriptor, m->sensor_adr[i] + c, m->sensor_noise[i], scaling.scale, scaling.offset});
         }
     }
 
@@ -496,7 +500,7 @@ void MuJoCoDeviceImpl::simulationLoop()
                 double value = data->sensordata[sig.sensorDataAddress];
                 if (sig.noiseSigma > 0.0 && scale > 0.0)
                     value += sig.noiseSigma * scale * gauss(rng);
-                block[s * BlockSize + i] = value;
+                block[s * BlockSize + i] = sig.offset + sig.scale * value;
             }
         }
 
